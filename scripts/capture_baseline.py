@@ -105,14 +105,15 @@ def compiler_version(fc: str) -> str:
     return out.splitlines()[0]
 
 
-def capture(root: Path, out: Path, ref: str, fc: str) -> None:
+def capture(root: Path, out: Path, ref: str, fc: str, cases: list | None = None) -> None:
+    """Write history files and manifest for `cases` (default: all of CASES)."""
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.csv.gz"):
         old.unlink()
     entries = []
     with tempfile.TemporaryDirectory(prefix="cp_capture_") as tmp:
         work = Path(tmp)
-        for case in CASES:
+        for case in cases or CASES:
             texts = {t: run_case(root, case, t, work, fc) for t in THREADS}
             if len(set(texts.values())) != 1:
                 sys.exit(f"{case['id']}: output differs between threads {THREADS}")
