@@ -121,6 +121,12 @@ the defect, Abaqus). Base-ref comparison in CI (build the base, run, compare) ca
 be added by T1 for physics-neutral pull requests only; it cannot serve a pull
 request that changes results on purpose.
 
+Compare with `python3 scripts/check_baseline.py` (working tree against the committed
+files; exit status 1 on any difference, with the first differing point, step and
+column named). `check_baseline.py --ref <ref>` builds a git ref and compares against it
+instead: use it for physics-neutral pull requests; it is not run in CI. The unit test
+`tests/unit/test_regression_harness.py` runs the committed-baseline comparison in CI.
+
 Regenerate with `python3 scripts/capture_baseline.py --ref <git ref>`. The matrix
 is `CASES` in that script: 4 materials x 3 loads (`shearxy`, `uz`, `shearyz`) x
 2 orientation modes (`same`, `mixed`), 8 points, plus one elastic `ux` case and one
@@ -140,7 +146,7 @@ Dependencies use item ids. "Abaqus" says whether the laptop is needed to accept 
 | Id | Item | Branch | Depends | Abaqus | Status |
 | --- | --- | --- | --- | --- | --- |
 | T0 | Capture baseline driver output from unmodified `master` (history files, fixed case matrix) | `test/baseline-capture` | - | no | In progress (implemented, uncommitted; awaiting review) |
-| T1 | Regression harness comparing candidate vs baseline (design choice in section 5) | `test/regression-harness` | T0 | no | Todo |
+| T1 | Regression harness comparing candidate vs baseline (design choice in section 5) | `test/regression-harness` | T0 | no | In progress (implemented, uncommitted; branched off `test/baseline-capture`) |
 | T2 | CI job with strict build (`-fcheck=all -ffpe-trap`). Starts as `expectedFailure` for the known shape mismatch (C1), becomes a hard check after C1 | `test/strict-build` | - | no | Todo |
 | T3 | Fix driver defects: real permutation for shuffled order, vary `NPT` per point, portable output dir, allocate history only when requested, avoid array temporaries | `test/driver-fixes` | T0 | no | Todo |
 | T4 | Extend driver: cyclic loading with load reversal, optional temperature ramp (`dtemp`), analytic elastic checks (C11/C12/C44, symmetry of tangent in the elastic range) | `test/driver-cyclic-elastic` | T3 | no | Todo |
@@ -301,6 +307,8 @@ Phases 1 and 3 items that do not depend on each other may be worked in parallel 
 ## 11. Session log
 
 Newest first. One line per session: date, who or what, items touched, result, next step.
+
+- 2026-12-18: T1 implemented on `test/regression-harness` (off `test/baseline-capture`; nothing committed). `scripts/check_baseline.py` compares driver output with the committed baseline (tolerance rule of section 5, 1 and 4 threads, hash check of the baseline files, compiler note) and has a `--ref` mode. `tests/unit/test_regression_harness.py` has 13 tests; seen failing before the script existed, with a perturbed baseline value, a truncated baseline file, and a source edit in a scratch copy (Newton tolerance 1e-10 to 1e-6 moved 1361 values). `capture_baseline.capture` gained an optional case list. Next: review and commit on request. `shuffled` order joins the matrix once T3 is merged.
 
 - 2026-12-18: T0 implemented on `test/baseline-capture` (nothing committed). Added `scripts/capture_baseline.py`, `tests/unit/test_baseline_capture.py`, 26 golden files (2.6 MB) generated from `master` `0d730dd` with gfortran 13.3. Tests were seen failing before the files existed, with a swapped golden file, and with a plasticity check that exposed austenite being elastic at 3e-3. Regeneration reproduces identical bytes. Next: review and commit on request, then T3.
 
