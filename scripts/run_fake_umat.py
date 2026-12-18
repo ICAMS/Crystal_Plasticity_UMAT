@@ -21,6 +21,7 @@ LOAD_CASES = {
     "shearxy": 4,
     "shearxz": 5,
     "shearyz": 6,
+    "dilation": 7,
 }
 
 MATERIALS = {
@@ -28,6 +29,7 @@ MATERIALS = {
     "copper": 2,
     "ferrite": 3,
     "austenite": 4,
+    "austenite_thermal": 5,   # synthetic: austenite with temperature-dependent moduli
 }
 
 
@@ -46,6 +48,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--strain", type=float, default=1.0e-3)
     parser.add_argument("--dtime", type=float, default=1.0)
     parser.add_argument("--temp", type=float, default=294.0)
+    parser.add_argument("--cycles", type=float, default=0.0,
+                        help="triangular load cycles 0 -> +A -> -A -> 0 (0 = monotonic ramp to --strain)")
+    parser.add_argument("--temp-end", type=float, default=None,
+                        help="linear temperature ramp from --temp to this value over the steps")
     parser.add_argument("--orientations", choices=["same", "mixed"], default="same")
     parser.add_argument("--order", choices=["natural", "shuffled"], default="natural")
     parser.add_argument("--history", type=Path, help="Write every increment: point, step, pnewdt, stress, column-major tangent, STATEV")
@@ -85,6 +91,8 @@ def run(args: argparse.Namespace) -> subprocess.CompletedProcess[str]:
         str(int(args.orientations == "mixed")),
         str(int(args.order == "shuffled")),
         str(args.history.resolve()) if args.history else "",
+        f"{getattr(args, 'cycles', 0.0):.17g}",
+        f"{args.temp if getattr(args, 'temp_end', None) is None else args.temp_end:.17g}",
     ]
     return subprocess.run(
         cmd,

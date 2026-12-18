@@ -1,5 +1,5 @@
 program umat_fake_driver
-   use driver_layout, only : make_point_order, element_and_gauss_point
+   use driver_layout, only : make_point_order, element_and_gauss_point, load_amount, temperature_at
    use globalvalue, only : init_global_output_arrays
    use mod_gaussp, only : mod_gspt_ini, IB1, IB2
    use mod_wkcoup, only : mod_wkcp_ini
@@ -9,11 +9,11 @@ program umat_fake_driver
    integer, parameter :: ndi = 3
    integer, parameter :: nshr = 3
    integer, parameter :: nstatv = 240
-   integer, parameter :: nprops = 22
+   integer, parameter :: nprops = 28
    integer, parameter :: max_points = 8000
 
    integer :: nsteps, npoints, material_id, load_case, p, task, orientation_mode, order_mode, step, unit
-   real(8) :: total_strain, dtime, temp
+   real(8) :: total_strain, dtime, temp, cycles, temp_end
    real(8) :: props(nprops)
    real(8), allocatable :: point_props(:,:), history(:,:,:)
    integer, allocatable :: point_order(:)
@@ -45,6 +45,17 @@ program umat_fake_driver
       read(arg,*) order_mode
    endif
    if (command_argument_count() >= 10) call get_command_argument(10,history_path)
+   ! 11: number of load cycles (0 = monotonic); 12: end temperature of a linear ramp (default = temp)
+   cycles = 0.d0
+   temp_end = temp
+   if (command_argument_count() >= 11) then
+      call get_command_argument(11,arg)
+      read(arg,*) cycles
+   endif
+   if (command_argument_count() >= 12) then
+      call get_command_argument(12,arg)
+      read(arg,*) temp_end
+   endif
    if (npoints < 1 .or. nsteps < 1) stop 2
    allocate(point_props(nprops,npoints),point_order(npoints))
    keep_history = len_trim(history_path) > 0
@@ -94,7 +105,7 @@ program umat_fake_driver
       p = point_order(task)
       hp = 1
       if (keep_history) hp = p
-      call run_material_point(p,nsteps,load_case,total_strain,dtime,temp, &
+      call run_material_point(p,nsteps,load_case,total_strain,cycles,dtime,temp,temp_end, &
                               point_props(:,p),final_stress(:,p),final_statev(:,p), &
                               final_pnewdt(p),final_status(p),history(:,:,hp),keep_history)
    enddo
@@ -187,17 +198,23 @@ contains
       case(4)
          props(9:22) = (/225.d0,1.d0,256500.d0,111100.d0,77200.d0, &
             12.d0,3.d-39,1250.d0,170.d0,500.d0,0.d0,1.d0,1.4d0,0.d0/)
+      case(5)
+         ! Synthetic thermal austenite: austenite with the temperature block of PROPS
+         ! (isf bit 6 set) = Qact, then slopes of C11, C12, C44, Adir, crss0 per kelvin.
+         props(9:22) = (/225.d0,16777217.d0,256500.d0,111100.d0,77200.d0, &
+            12.d0,3.d-39,1250.d0,170.d0,500.d0,0.d0,1.d0,1.4d0,0.d0/)
+         props(23:28) = (/0.d0,10.d0,5.d0,3.d0,0.d0,0.d0/)
       case default
          write(*,*) 'ERROR,unsupported material_id for standard fake driver'
          stop 3
       end select
    end subroutine fill_standard_props
 
-   subroutine run_material_point(point_id,nsteps,load_case,total_strain, &
-                                 dtime,temp,props,stress,statev,pnewdt,status,records,store)
+   subroutine run_material_point(point_id,nsteps,load_case,total_strain,cycles, &
+                                 dtime,temp,temp_end,props,stress,statev,pnewdt,status,records,store)
       implicit none
       integer, intent(in) :: point_id, nsteps, load_case
-      real(8), intent(in) :: total_strain, dtime, temp
+      real(8), intent(in) :: total_strain, cycles, dtime, temp, temp_end
       real(8), intent(in) :: props(nprops)
       real(8), intent(out) :: stress(ntens), statev(nstatv), pnewdt
       real(8), intent(inout) :: records(:,:)
@@ -211,7 +228,7 @@ contains
       real(8) :: predef(1), dpred(1), coords(3), drot(3,3)
       real(8) :: dfgrd0(3,3), dfgrd1(3,3)
       real(8) :: sse, spd, scd, rpl, drpldt, dtemp, celent
-      real(8) :: prev_amount, next_amount
+      real(8) :: prev_amount, next_amount, temp_now
 
       cmname = 'FAKE-UMAT'
       stress = 0.d0
@@ -247,15 +264,17 @@ contains
       call element_and_gauss_point(point_id,noel,npt)
 
       do step=1,nsteps
-         prev_amount = total_strain*dble(step-1)/dble(nsteps)
-         next_amount = total_strain*dble(step)/dble(nsteps)
+         prev_amount = load_amount(total_strain,cycles,step-1,nsteps)
+         next_amount = load_amount(total_strain,cycles,step,nsteps)
+         temp_now = temperature_at(temp,temp_end,step-1,nsteps)
+         dtemp = temperature_at(temp,temp_end,step,nsteps) - temp_now
          call make_deformation(load_case,prev_amount,dfgrd0)
          call make_deformation(load_case,next_amount,dfgrd1)
          time(1) = dtime*dble(step-1)
          time(2) = dtime*dble(step-1)
          call umat(stress,statev,ddsdde,sse,spd,scd,rpl, &
                    ddsddt,drplde,drpldt,stran,dstran,time,dtime, &
-                   temp,dtemp,predef,dpred,cmname,ndi,nshr,ntens,nstatv, &
+                   temp_now,dtemp,predef,dpred,cmname,ndi,nshr,ntens,nstatv, &
                    props,nprops,coords,drot,pnewdt,celent,dfgrd0,dfgrd1, &
                    noel,npt,1,1,1,step)
          if (store) records(:,step) = [pnewdt,stress,reshape(ddsdde,[ntens*ntens]),statev]
@@ -290,6 +309,10 @@ contains
          dfgrd(1,3) = amount
       case(6)
          dfgrd(2,3) = amount
+      case(7)
+         dfgrd(1,1) = 1.d0 + amount   ! hydrostatic dilation
+         dfgrd(2,2) = 1.d0 + amount
+         dfgrd(3,3) = 1.d0 + amount
       case default
          write(*,*) 'ERROR,unsupported load_case'
          stop 4
