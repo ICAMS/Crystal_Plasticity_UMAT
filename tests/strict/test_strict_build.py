@@ -4,9 +4,9 @@ The strict build finds problems the normal build hides. Known defects are
 `expectedFailure` tests that name their item in docs/improvement-plan.md;
 the fix removes the marker.
 
-The driver only reaches the context-based solver (standard materials). The legacy
-solver `cal_NRmatrix` (gradient, TRIP, internal stress, superalloy, temperature
-coupling) needs a driver material for it (T4, `austenite_thermal`).
+The standard materials run the context-based solver (`cal_NRmatrix_ctx`). The
+synthetic `austenite_thermal` material (temperature coupling) runs the legacy
+solver `cal_NRmatrix`, with a temperature ramp through the 300 K threshold.
 
 Run with: python3 -m unittest discover -s tests/strict -p 'test_*.py' -v
 """
@@ -33,7 +33,7 @@ spec.loader.exec_module(driver)
 
 RUNTIME_ERROR = re.compile(r"Fortran runtime error: (.*)")
 
-MATERIALS = ("aluminum", "copper", "ferrite", "austenite")
+MATERIALS = ("aluminum", "copper", "ferrite", "austenite", "austenite_thermal")
 LOADS = ("shearxy", "uz")
 THREADS = (1, 4)
 
@@ -62,8 +62,11 @@ class StrictRuns(unittest.TestCase):
         for material in MATERIALS:
             for load in LOADS:
                 for threads in THREADS:
-                    args = SimpleNamespace(**{**base, "threads": threads,
-                                              "material": material, "load": load})
+                    extra = {}
+                    if material == "austenite_thermal":
+                        extra = {"temp": 250.0, "temp_end": 600.0}
+                    args = SimpleNamespace(**{**base, "threads": threads, "material": material,
+                                              "load": load, **extra})
                     try:
                         output = driver.run(args).stdout
                         code = 0
