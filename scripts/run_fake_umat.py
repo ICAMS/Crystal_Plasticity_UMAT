@@ -23,6 +23,12 @@ LOAD_CASES = {
     "shearyz": 6,
 }
 
+# Strict build: finds problems the normal build hides (see docs/improvement-plan.md, T2).
+_FPE_TRAPS = "-ffpe-trap=invalid,zero,overflow"
+STRICT_FLAGS = ["-O0", "-g", "-fcheck=all", _FPE_TRAPS]
+# Same without the bounds check, which still trips over the known defect C1.
+STRICT_FLAGS_NO_BOUNDS = ["-O0", "-g", "-fcheck=array-temps,do,mem,pointer,recursion", _FPE_TRAPS]
+
 MATERIALS = {
     "aluminum": 1,
     "copper": 2,
@@ -38,6 +44,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fc", default=os.environ.get("FC", "gfortran"))
     parser.add_argument("--exe", type=Path, default=DEFAULT_EXE)
     parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--strict", action="store_true",
+                        help="build with -fcheck=all and floating-point traps (-O0; not for timing)")
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--points", type=int, default=1)
     parser.add_argument("--threads", type=int, default=1)
@@ -58,6 +66,7 @@ def build(args: argparse.Namespace) -> None:
         "-fopenmp",
         "-frecursive",
         "-ffixed-line-length-132",
+        *getattr(args, "extra_flags", []),
         "-J",
         tmpdir,
         str(ROOT / "src" / "umat.f"),
@@ -98,9 +107,14 @@ def run(args: argparse.Namespace) -> subprocess.CompletedProcess[str]:
 
 def main() -> None:
     args = parse_args()
+    args.extra_flags = STRICT_FLAGS if args.strict else []
     if not args.no_build:
         build(args)
-    result = run(args)
+    try:
+        result = run(args)
+    except subprocess.CalledProcessError as error:
+        print(error.stdout or "", end="")
+        raise SystemExit(error.returncode)
     print(result.stdout, end="")
 
 
