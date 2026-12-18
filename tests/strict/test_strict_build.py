@@ -4,6 +4,10 @@ The strict build finds problems the normal build hides. Known defects are
 `expectedFailure` tests that name their item in docs/improvement-plan.md;
 the fix removes the marker.
 
+The driver only reaches the context-based solver (standard materials). The legacy
+solver `cal_NRmatrix` (gradient, TRIP, internal stress, superalloy, temperature
+coupling) needs a driver material for it (T4, `austenite_thermal`).
+
 Run with: python3 -m unittest discover -s tests/strict -p 'test_*.py' -v
 """
 from __future__ import annotations
@@ -27,8 +31,6 @@ driver = importlib.util.module_from_spec(spec)
 sys.modules["fake_umat"] = driver
 spec.loader.exec_module(driver)
 
-# Known defect C1: matmul result with N_slip (12) columns assigned to a 60-column array.
-C1_ERROR = "Array bound mismatch for dimension 2 of array (60/12)"
 RUNTIME_ERROR = re.compile(r"Fortran runtime error: (.*)")
 
 MATERIALS = ("aluminum", "copper", "ferrite", "austenite")
@@ -37,7 +39,7 @@ THREADS = (1, 4)
 
 
 class StrictRuns(unittest.TestCase):
-    """Builds the driver twice (full strict, strict without bounds) and runs the matrix on both."""
+    """Builds the driver with the strict flags and runs the matrix."""
 
     longMessage = False   # report our short signature, not a dump of the solver log
 
@@ -45,8 +47,7 @@ class StrictRuns(unittest.TestCase):
     def setUpClass(cls):
         cls.work = Path(tempfile.mkdtemp(prefix="cp_strict_"))
         cls.addClassCleanup(shutil.rmtree, cls.work, True)
-        cls.full = cls.run_matrix("full", driver.STRICT_FLAGS)
-        cls.no_bounds = cls.run_matrix("nobounds", driver.STRICT_FLAGS_NO_BOUNDS)
+        cls.results = cls.run_matrix("strict", driver.STRICT_FLAGS)
 
     @classmethod
     def run_matrix(cls, name, flags):
@@ -95,22 +96,10 @@ class StrictRuns(unittest.TestCase):
             lines.append(f"{key}: exit {code}: {self.signature(out)}")
         return "\n".join(lines[:8])
 
-    def test_strict_build_without_bounds_check_is_clean(self):
-        """Hard check today: FPE traps and the -fcheck options except bounds."""
-        self.assertEqual(sorted(self.failures(self.no_bounds)), [], self.describe(self.no_bounds))
-        self.assertEqual(self.errors_in(self.no_bounds), set())
-
-    def test_full_strict_build_only_reports_known_defects(self):
-        """Stops the C1 expectedFailure from hiding a new, unrelated failure."""
-        unexpected = {e for e in self.errors_in(self.full) if C1_ERROR not in e}
-        self.assertEqual(unexpected, set(), "new strict-build failure: " + "; ".join(sorted(unexpected)))
-        for key, (code, out) in self.failures(self.full).items():
-            self.assertIn(C1_ERROR, out, f"{key}: unexpected failure: {self.signature(out)}")
-
-    @unittest.expectedFailure
-    def test_full_strict_build_is_clean(self):
-        """C1: array shape mismatch in cal_NRmatrix_ctx. Remove the marker when C1 is fixed."""
-        self.assertEqual(sorted(self.failures(self.full)), [], self.describe(self.full))
+    def test_strict_build_is_clean(self):
+        """-fcheck=all and FPE traps: no runtime error for any case (C1 fixed)."""
+        self.assertEqual(sorted(self.failures(self.results)), [], self.describe(self.results))
+        self.assertEqual(self.errors_in(self.results), set())
 
 
 if __name__ == "__main__":
