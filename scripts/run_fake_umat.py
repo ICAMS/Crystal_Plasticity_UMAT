@@ -27,8 +27,6 @@ LOAD_CASES = {
 # Strict build: finds problems the normal build hides (see docs/improvement-plan.md, T2).
 _FPE_TRAPS = "-ffpe-trap=invalid,zero,overflow"
 STRICT_FLAGS = ["-O0", "-g", "-fcheck=all", _FPE_TRAPS]
-# Same without the bounds check, which still trips over the known defect C1.
-STRICT_FLAGS_NO_BOUNDS = ["-O0", "-g", "-fcheck=array-temps,do,mem,pointer,recursion", _FPE_TRAPS]
 
 MATERIALS = {
     "aluminum": 1,
