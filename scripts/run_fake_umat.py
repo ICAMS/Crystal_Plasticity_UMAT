@@ -61,6 +61,7 @@ def build(args: argparse.Namespace) -> None:
         "-J",
         tmpdir,
         str(ROOT / "src" / "umat.f"),
+        str(ROOT / "tests" / "unit" / "driver_layout.f90"),
         str(ROOT / "tests" / "unit" / "umat_fake_driver.f90"),
         "-o",
         str(args.exe),
