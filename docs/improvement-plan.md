@@ -148,7 +148,7 @@ Dependencies use item ids. "Abaqus" says whether the laptop is needed to accept 
 | T0 | Capture baseline driver output from unmodified `master` (history files, fixed case matrix) | `test/baseline-capture` | - | no | In progress (implemented, uncommitted; awaiting review) |
 | T1 | Regression harness comparing candidate vs baseline (design choice in section 5) | `test/regression-harness` | T0 | no | In progress (implemented, uncommitted; branched off `test/baseline-capture`) |
 | T2 | CI job with strict build (`-fcheck=all -ffpe-trap`). Starts as `expectedFailure` for the known shape mismatch (C1), becomes a hard check after C1 | `test/strict-build` | - | no | Todo |
-| T3 | Fix driver defects: real permutation for shuffled order, vary `NPT` per point, portable output dir, allocate history only when requested, avoid array temporaries | `test/driver-fixes` | T0 | no | Todo |
+| T3 | Fix driver defects: real permutation for shuffled order, vary `NPT` per point, portable output dir, allocate history only when requested, avoid array temporaries | `test/driver-fixes` | T0 | no | In progress (implemented, uncommitted; branched off `test/baseline-capture` because T0 is not merged yet) |
 | T4 | Extend driver: cyclic loading with load reversal, optional temperature ramp (`dtemp`), analytic elastic checks (C11/C12/C44, symmetry of tangent in the elastic range) | `test/driver-cyclic-elastic` | T3 | no | Todo |
 | T4b | Extend driver beyond standard materials (superalloy, gradient, TRIP) if feasible without Abaqus | `test/driver-coupled-models` | T4 | no | Todo, may be infeasible |
 | T5 | Abaqus baseline: run the four benchmarks on current `master`, record pass/fail and max errors, confirm meshes fit the student licence | (no code; results go in section 9) | - | **yes** | Todo |
@@ -307,6 +307,8 @@ Phases 1 and 3 items that do not depend on each other may be worked in parallel 
 ## 11. Session log
 
 Newest first. One line per session: date, who or what, items touched, result, next step.
+
+- 2026-12-18: T3 implemented on `test/driver-fixes` (off `test/baseline-capture`; nothing committed). Driver: real Fisher-Yates shuffle and NOEL/NPT spread (new `tests/unit/driver_layout.f90`), `getoutdir` uses `TMPDIR` or `/tmp`, history allocated only when requested, point-last state arrays so no array temporaries. Tests in `tests/unit/test_driver_fixes.py` were seen failing on the old driver (allocation of 2.26 GB under a 1 GiB limit, array temporaries for `stress` and `statev`, `/private/tmp`). The T0 baseline regenerates byte-identical with the new driver. A first version shared the history index between threads; the T0 thread-equality check caught it. `scripts/run_fake_umat.py` now also compiles `driver_layout.f90`. Next: review and commit on request; `shuffled` order can now join the baseline matrix (T1).
 
 - 2026-12-18: T1 implemented on `test/regression-harness` (off `test/baseline-capture`; nothing committed). `scripts/check_baseline.py` compares driver output with the committed baseline (tolerance rule of section 5, 1 and 4 threads, hash check of the baseline files, compiler note) and has a `--ref` mode. `tests/unit/test_regression_harness.py` has 13 tests; seen failing before the script existed, with a perturbed baseline value, a truncated baseline file, and a source edit in a scratch copy (Newton tolerance 1e-10 to 1e-6 moved 1361 values). `capture_baseline.capture` gained an optional case list. Next: review and commit on request. `shuffled` order joins the matrix once T3 is merged.
 
