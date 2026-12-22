@@ -8,6 +8,9 @@
 
 The baseline records what the code did when it was captured; it is not a claim
 of correctness. Comparison rule: |a - b| <= max(1e-10, 1e-10 * max(|a|, |b|)).
+The tolerances can be widened with BASELINE_ATOL and BASELINE_RTOL (CI sets 1e-8 for the
+relative one: other CPUs round the last digits differently). SDV1 and SDV3 (Euler angles of
+Fe) are not compared where Phi (SDV2) is near 0 or pi, because there only phi1 + phi2 is defined.
 Exit status is 0 when everything matches, 1 on any difference, 2 on bad usage.
 
 The base-ref mode is for physics-neutral pull requests (refactors, speed-ups). A
@@ -32,6 +35,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASELINE = ROOT / "tests" / "regression" / "baseline"
 ATOL = RTOL = 1e-10
+SDV1_COLUMN = 45          # SDV1-3: Euler angles (phi1, Phi, phi2) of Fe
+GIMBAL_SIN_PHI = 1e-2     # below this |sin Phi| phi1 and phi2 are not individually defined
 MAX_LISTED = 10
 
 
@@ -46,10 +51,19 @@ def _load_capture():
 capture = _load_capture()
 
 
-def close(ref: float, actual: float) -> bool:
+def tolerances() -> tuple:
+    """(absolute, relative) tolerance; 1e-10 each unless BASELINE_ATOL / BASELINE_RTOL are set."""
+    return (float(os.environ.get("BASELINE_ATOL", ATOL)), float(os.environ.get("BASELINE_RTOL", RTOL)))
+
+
+def close(ref: float, actual: float, atol: float = ATOL, rtol: float = RTOL) -> bool:
     if not (math.isfinite(ref) and math.isfinite(actual)):
         return False
-    return abs(ref - actual) <= max(ATOL, RTOL * max(abs(ref), abs(actual)))
+    return abs(ref - actual) <= max(atol, rtol * max(abs(ref), abs(actual)))
+
+
+def euler_degenerate(row: list) -> bool:
+    return abs(math.sin(row[SDV1_COLUMN + 1])) < GIMBAL_SIN_PHI
 
 
 def column_name(index: int) -> str:
@@ -86,6 +100,7 @@ def compare_histories(ref: list, actual: list) -> list[Mismatch]:
     if len(ref) != len(actual):
         return [Mismatch(0, 0, f"record count {len(ref)} vs {len(actual)}", math.nan, math.nan)]
     found = []
+    atol, rtol = tolerances()
     for r, a in zip(ref, actual):
         point, step = int(r[0]), int(r[1])
         if len(r) != len(a):
@@ -94,8 +109,13 @@ def compare_histories(ref: list, actual: list) -> list[Mismatch]:
         if (r[0], r[1]) != (a[0], a[1]):
             found.append(Mismatch(point, step, f"record id ({int(a[0])},{int(a[1])})", math.nan, math.nan))
             continue
+        skip = ()
+        if len(r) > SDV1_COLUMN + 2 and (euler_degenerate(r) or euler_degenerate(a)):
+            skip = (SDV1_COLUMN, SDV1_COLUMN + 2)
         for index in range(2, len(r)):
-            if not close(r[index], a[index]):
+            if index in skip:
+                continue
+            if not close(r[index], a[index], atol, rtol):
                 found.append(Mismatch(point, step, column_name(index), r[index], a[index]))
     return found
 

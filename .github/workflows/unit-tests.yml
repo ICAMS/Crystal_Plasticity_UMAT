@@ -22,6 +22,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends gfortran
           gfortran --version
       - name: Run unit tests
+        env:
+          # The baseline was captured on another CPU; libm rounds the last digits differently.
+          BASELINE_RTOL: '1e-8'
         run: python -m unittest discover -s tests/unit -p 'test_*.py' -v
 
   strict-build:

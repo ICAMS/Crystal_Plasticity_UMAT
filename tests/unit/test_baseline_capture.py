@@ -14,6 +14,7 @@ import importlib.util
 import json
 import math
 import os
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -26,6 +27,7 @@ RECORD_LEN = 283  # after the point and step ids: pnewdt, 6 stress, 36 tangent, 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module   # dataclasses look the module up by name
     spec.loader.exec_module(module)
     return module
 
@@ -120,14 +122,19 @@ class BaselineFiles(unittest.TestCase):
 
 
 class BaselineReproducible(unittest.TestCase):
-    def test_one_case_regenerates_bitwise(self):
-        """Spot check: the capture path reproduces a stored file exactly."""
+    def test_one_case_regenerates_baseline(self):
+        """Spot check: the capture path reproduces a stored file. Bit-identical on the machine
+        that made the baseline; other CPUs round the last digits differently, so the same
+        tolerance as the regression check applies (see scripts/check_baseline.py)."""
         manifest = json.loads((BASELINE / "manifest.json").read_text())
         case = next(c for c in manifest["cases"] if c["id"] == "grid_copper_shearxy_mixed")
         with tempfile.TemporaryDirectory(prefix="cp_baseline_") as work:
             lines = capture.run_case(ROOT, capture.CASES_BY_ID[case["id"]], threads=4,
                                      work=Path(work), fc=os.environ.get("FC", "gfortran"))
-            self.assertEqual(lines, gzip.open(BASELINE / case["file"], "rt").read())
+            check = load("check_baseline_for_capture", ROOT / "scripts" / "check_baseline.py")
+            stored = gzip.open(BASELINE / case["file"], "rt").read()
+            self.assertEqual(check.compare_histories(check.read_history_text(stored),
+                                                     check.read_history_text(lines)), [])
 
 
 if __name__ == "__main__":

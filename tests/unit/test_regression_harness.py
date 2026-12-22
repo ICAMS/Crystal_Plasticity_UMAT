@@ -47,6 +47,58 @@ def make_row(point=1, step=1, stress=0.0, sdv167=0.0, tangent=0.0, pnewdt=1.0):
     return row
 
 
+SDV1 = 45   # column of SDV1; SDV1-3 are the Euler angles of Fe
+
+
+def euler_row(phi1, big_phi, phi2):
+    row = make_row()
+    row[SDV1:SDV1 + 3] = [phi1, big_phi, phi2]
+    return row
+
+
+class EulerAngleGimbalLock(unittest.TestCase):
+    """Fe is almost the identity in some loads, so Phi is near 0 and phi1, phi2 are only
+    defined through their sum: different CPUs give (pi, Phi, -pi) or (-pi, Phi, pi)."""
+
+    def test_sign_flip_with_phi_near_zero_is_not_a_difference(self):
+        ref = rows(euler_row(3.141577405405486, 1.5e-4, -3.141583899693416))
+        act = rows(euler_row(-3.1415774054491723, 1.5e-4, 3.1415838997568293))
+        self.assertEqual(check.compare_histories(ref, act), [])
+
+    def test_phi_itself_is_still_compared(self):
+        ref = rows(euler_row(3.14, 1.5e-4, -3.14))
+        act = rows(euler_row(-3.14, 2.5e-4, 3.14))
+        self.assertEqual([m.column for m in check.compare_histories(ref, act)], ["SDV2"])
+
+    def test_well_defined_angles_are_still_compared(self):
+        ref = rows(euler_row(0.5, 0.8, 1.1))
+        act = rows(euler_row(-0.5, 0.8, 1.1))
+        self.assertEqual([m.column for m in check.compare_histories(ref, act)], ["SDV1"])
+
+    def test_phi_near_pi_is_also_degenerate(self):
+        ref = rows(euler_row(0.5, 3.1414, 1.1))
+        act = rows(euler_row(-0.7, 3.1414, 2.0))
+        self.assertEqual(check.compare_histories(ref, act), [])
+
+
+class ToleranceFromEnvironment(unittest.TestCase):
+    """CI runs on other CPUs than the machine that made the baseline (libm differs in the
+    last digits), so the relative tolerance can be widened with BASELINE_RTOL."""
+
+    def test_default_is_strict_and_override_widens(self):
+        import os
+        old = os.environ.pop("BASELINE_RTOL", None)
+        try:
+            self.assertEqual(check.tolerances(), (1e-10, 1e-10))
+            os.environ["BASELINE_RTOL"] = "1e-8"
+            self.assertEqual(check.tolerances(), (1e-10, 1e-8))
+            self.assertTrue(check.close(28.0317792192, 28.0317792157, *check.tolerances()))
+        finally:
+            os.environ.pop("BASELINE_RTOL", None)
+            if old is not None:
+                os.environ["BASELINE_RTOL"] = old
+
+
 class Tolerance(unittest.TestCase):
     def test_within_rule(self):
         # max(1e-10, 1e-10 * max(|ref|, |actual|))
