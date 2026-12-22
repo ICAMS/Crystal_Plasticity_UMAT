@@ -22,4 +22,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends gfortran
           gfortran --version
       - name: Run unit tests
+        env:
+          # The baseline was captured on another CPU; libm rounds the last digits differently.
+          BASELINE_RTOL: '1e-8'
         run: python -m unittest discover -s tests/unit -p 'test_*.py' -v
+
+  strict-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install gfortran
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gfortran
+          gfortran --version
+      - name: Run strict build tests (-fcheck, floating-point traps)
+        run: python -m unittest discover -s tests/strict -p 'test_*.py' -v

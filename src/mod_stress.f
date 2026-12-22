@@ -882,7 +882,7 @@ c            read*
             !-----------------------------------------------------------------------------
             !-----Calculate eqM66Gv1,eqMnnGv2,IeqM66Gv1,IeqMnnGv2
             !-----------------------------------------------------------------------------
-            eqM6nGv1=matmul(dGv1_dIVB(:,1:N_slip),
+            eqM6nGv1(:,1:N_slip)=matmul(dGv1_dIVB(:,1:N_slip),
      &                     IdGv2_dIVB(1:N_slip,1:N_slip))
             eqM66Gv1=-matmul(matmul(dGv1_dIVB(:,1:N_slip),
      &         IdGv2_dIVB(1:N_slip,1:N_slip)),dGv2_dpk2i(1:N_slip,:))
@@ -1396,8 +1396,9 @@ c-----------------------------------------------------------------------------
                return
             endif
 
-            gp%eqM6nGv1=matmul(gp%dGv1_dIVB(:,1:mp%N_slip),
-     &                         gp%IdGv2_dIVB(1:mp%N_slip,1:mp%N_slip))
+            gp%eqM6nGv1(:,1:mp%N_slip)=
+     &         matmul(gp%dGv1_dIVB(:,1:mp%N_slip),
+     &                gp%IdGv2_dIVB(1:mp%N_slip,1:mp%N_slip))
             gp%eqM66Gv1=-matmul(matmul(
      &         gp%dGv1_dIVB(:,1:mp%N_slip),
      &         gp%IdGv2_dIVB(1:mp%N_slip,1:mp%N_slip)),

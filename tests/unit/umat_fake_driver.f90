@@ -1,4 +1,5 @@
 program umat_fake_driver
+   use driver_layout, only : make_point_order, element_and_gauss_point, load_amount, temperature_at
    use globalvalue, only : init_global_output_arrays
    use mod_gaussp, only : mod_gspt_ini, IB1, IB2
    use mod_wkcoup, only : mod_wkcp_ini
@@ -8,16 +9,19 @@ program umat_fake_driver
    integer, parameter :: ndi = 3
    integer, parameter :: nshr = 3
    integer, parameter :: nstatv = 240
-   integer, parameter :: nprops = 22
+   integer, parameter :: nprops = 28
    integer, parameter :: max_points = 8000
 
    integer :: nsteps, npoints, material_id, load_case, p, task, orientation_mode, order_mode, step, unit
-   real(8) :: total_strain, dtime, temp
+   real(8) :: total_strain, dtime, temp, cycles, temp_end
    real(8) :: props(nprops)
    real(8), allocatable :: point_props(:,:), history(:,:,:)
    integer, allocatable :: point_order(:)
+   logical :: keep_history
+   integer :: hp
    integer, parameter :: record_size = 1 + ntens + ntens*ntens + nstatv
    character(len=1024) :: arg, history_path
+   ! Point index last, so the slice handed to each point is contiguous.
    real(8), allocatable :: final_stress(:,:)
    real(8), allocatable :: final_statev(:,:)
    real(8), allocatable :: final_pnewdt(:)
@@ -41,9 +45,25 @@ program umat_fake_driver
       read(arg,*) order_mode
    endif
    if (command_argument_count() >= 10) call get_command_argument(10,history_path)
+   ! 11: number of load cycles (0 = monotonic); 12: end temperature of a linear ramp (default = temp)
+   cycles = 0.d0
+   temp_end = temp
+   if (command_argument_count() >= 11) then
+      call get_command_argument(11,arg)
+      read(arg,*) cycles
+   endif
+   if (command_argument_count() >= 12) then
+      call get_command_argument(12,arg)
+      read(arg,*) temp_end
+   endif
    if (npoints < 1 .or. nsteps < 1) stop 2
    allocate(point_props(nprops,npoints),point_order(npoints))
-   allocate(history(record_size,nsteps,npoints))
+   keep_history = len_trim(history_path) > 0
+   if (keep_history) then
+      allocate(history(record_size,nsteps,npoints))
+   else
+      allocate(history(record_size,1,1))   ! never written
+   endif
    history = 0.d0
    call fill_standard_props(material_id,props)
    do p=1,npoints
@@ -65,23 +85,14 @@ program umat_fake_driver
             point_props(2:4,p) = [0.51d0,1.31d0,2.17d0]
          end select
       endif
-      point_order(p) = p
    enddo
-   if (order_mode == 1) then
-      ! Deterministic permutation, retaining stable point IDs and orientations.
-      do p=npoints,2,-1
-         task = 1 + mod(37*p+11,p)
-         unit = point_order(p)
-         point_order(p) = point_order(task)
-         point_order(task) = unit
-      enddo
-   endif
+   call make_point_order(npoints,order_mode == 1,point_order)
    call init_global_output_arrays()
    call mod_gspt_ini()
    call mod_wkcp_ini(IB1,IB2)
 
-   allocate(final_stress(npoints,ntens))
-   allocate(final_statev(npoints,nstatv))
+   allocate(final_stress(ntens,npoints))
+   allocate(final_statev(nstatv,npoints))
    allocate(final_pnewdt(npoints))
    allocate(final_status(npoints))
    final_stress = 0.d0
@@ -89,23 +100,25 @@ program umat_fake_driver
    final_pnewdt = 0.d0
    final_status = 0
 
-!$omp parallel do default(shared) private(p) schedule(runtime)
+!$omp parallel do default(shared) private(p,hp) schedule(runtime)
    do task=1,npoints
       p = point_order(task)
-      call run_material_point(p,nsteps,load_case,total_strain,dtime,temp, &
-                              point_props(:,p),final_stress(p,:),final_statev(p,:), &
-                              final_pnewdt(p),final_status(p),history(:,:,p))
+      hp = 1
+      if (keep_history) hp = p
+      call run_material_point(p,nsteps,load_case,total_strain,cycles,dtime,temp,temp_end, &
+                              point_props(:,p),final_stress(:,p),final_statev(:,p), &
+                              final_pnewdt(p),final_status(p),history(:,:,hp),keep_history)
    enddo
 !$omp end parallel do
 
    write(*,'(A)') 'point,status,pnewdt,s11,s22,s33,s12,s13,s23,ivb1,peeq'
    do p=1,npoints
       write(*,'(I0,",",I0,",",*(G0.16,:,","))') p, final_status(p), &
-         final_pnewdt(p), final_stress(p,1:6), final_statev(p,41), &
-         final_statev(p,167)
+         final_pnewdt(p), final_stress(1:6,p), final_statev(41,p), &
+         final_statev(167,p)
    enddo
 
-   if (len_trim(history_path) > 0) then
+   if (keep_history) then
       open(newunit=unit,file=trim(history_path),status='replace',action='write')
       do p=1,npoints
          do step=1,nsteps
@@ -185,32 +198,38 @@ contains
       case(4)
          props(9:22) = (/225.d0,1.d0,256500.d0,111100.d0,77200.d0, &
             12.d0,3.d-39,1250.d0,170.d0,500.d0,0.d0,1.d0,1.4d0,0.d0/)
+      case(5)
+         ! Synthetic thermal austenite: austenite with the temperature block of PROPS
+         ! (isf bit 6 set) = Qact, then slopes of C11, C12, C44, Adir, crss0 per kelvin.
+         props(9:22) = (/225.d0,16777217.d0,256500.d0,111100.d0,77200.d0, &
+            12.d0,3.d-39,1250.d0,170.d0,500.d0,0.d0,1.d0,1.4d0,0.d0/)
+         props(23:28) = (/0.d0,10.d0,5.d0,3.d0,0.d0,0.d0/)
       case default
          write(*,*) 'ERROR,unsupported material_id for standard fake driver'
          stop 3
       end select
    end subroutine fill_standard_props
 
-   subroutine run_material_point(point_id,nsteps,load_case,total_strain, &
-                                 dtime,temp,props,stress,statev,pnewdt,status,records)
+   subroutine run_material_point(point_id,nsteps,load_case,total_strain,cycles, &
+                                 dtime,temp,temp_end,props,stress,statev,pnewdt,status,records,store)
       implicit none
       integer, intent(in) :: point_id, nsteps, load_case
-      real(8), intent(in) :: total_strain, dtime, temp
+      real(8), intent(in) :: total_strain, cycles, dtime, temp, temp_end
       real(8), intent(in) :: props(nprops)
       real(8), intent(out) :: stress(ntens), statev(nstatv), pnewdt
-      real(8), intent(out) :: records(record_size,nsteps)
+      real(8), intent(inout) :: records(:,:)
+      logical, intent(in) :: store
       integer, intent(out) :: status
 
       character(len=80) :: cmname
-      integer :: step
+      integer :: step, noel, npt
       real(8) :: ddsdde(ntens,ntens), ddsddt(ntens), drplde(ntens)
       real(8) :: stran(ntens), dstran(ntens), time(2)
       real(8) :: predef(1), dpred(1), coords(3), drot(3,3)
       real(8) :: dfgrd0(3,3), dfgrd1(3,3)
       real(8) :: sse, spd, scd, rpl, drpldt, dtemp, celent
-      real(8) :: prev_amount, next_amount
+      real(8) :: prev_amount, next_amount, temp_now
 
-      records = 0.d0
       cmname = 'FAKE-UMAT'
       stress = 0.d0
       statev = 0.d0
@@ -242,20 +261,23 @@ contains
       celent = 1.d0
       pnewdt = 1.d0
       status = 0
+      call element_and_gauss_point(point_id,noel,npt)
 
       do step=1,nsteps
-         prev_amount = total_strain*dble(step-1)/dble(nsteps)
-         next_amount = total_strain*dble(step)/dble(nsteps)
+         prev_amount = load_amount(total_strain,cycles,step-1,nsteps)
+         next_amount = load_amount(total_strain,cycles,step,nsteps)
+         temp_now = temperature_at(temp,temp_end,step-1,nsteps)
+         dtemp = temperature_at(temp,temp_end,step,nsteps) - temp_now
          call make_deformation(load_case,prev_amount,dfgrd0)
          call make_deformation(load_case,next_amount,dfgrd1)
          time(1) = dtime*dble(step-1)
          time(2) = dtime*dble(step-1)
          call umat(stress,statev,ddsdde,sse,spd,scd,rpl, &
                    ddsddt,drplde,drpldt,stran,dstran,time,dtime, &
-                   temp,dtemp,predef,dpred,cmname,ndi,nshr,ntens,nstatv, &
+                   temp_now,dtemp,predef,dpred,cmname,ndi,nshr,ntens,nstatv, &
                    props,nprops,coords,drot,pnewdt,celent,dfgrd0,dfgrd1, &
-                   point_id,1,1,1,1,step)
-         records(:,step) = [pnewdt,stress,reshape(ddsdde,[ntens*ntens]),statev]
+                   noel,npt,1,1,1,step)
+         if (store) records(:,step) = [pnewdt,stress,reshape(ddsdde,[ntens*ntens]),statev]
          if (pnewdt < 1.d0) then
             status = 1
             exit ! No increment acceptance after a requested cutback.
@@ -287,6 +309,10 @@ contains
          dfgrd(1,3) = amount
       case(6)
          dfgrd(2,3) = amount
+      case(7)
+         dfgrd(1,1) = 1.d0 + amount   ! hydrostatic dilation
+         dfgrd(2,2) = 1.d0 + amount
+         dfgrd(3,3) = 1.d0 + amount
       case default
          write(*,*) 'ERROR,unsupported load_case'
          stop 4
@@ -307,6 +333,12 @@ subroutine getoutdir(xoutdir,lxoutdir)
    implicit none
    character(len=*), intent(out) :: xoutdir
    integer, intent(out) :: lxoutdir
-   xoutdir = '/private/tmp'
-   lxoutdir = 12
+   integer :: length, status
+   xoutdir = ' '
+   call get_environment_variable('TMPDIR',xoutdir,length,status)
+   if (status /= 0 .or. length < 1) then
+      xoutdir = '/tmp'
+      length = 4
+   endif
+   lxoutdir = length
 end subroutine getoutdir
